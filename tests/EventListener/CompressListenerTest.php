@@ -33,19 +33,49 @@ class CompressListenerTest extends TestCase
         $this->assertSame('/non/existent/dump.sql', $event->getFileName());
     }
 
-    public function testCompressZipCreatesZipAndRemovesSource(): void
+    public function testCompressDisabledDoesNothing(): void
+    {
+        $source = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'test_dis_' . uniqid() . '.sql';
+        file_put_contents($source, 'SELECT 1;');
+
+        $event = $this->createEvent($source);
+        $listener = new CompressListener(compressionConfig: ['enabled' => false]);
+        $listener->compress($event);
+
+        $this->assertSame($source, $event->getFileName());
+        $this->assertFileExists($source);
+        unlink($source);
+    }
+
+    public function testCompressionConfigFromParameterBag(): void
+    {
+        $bag = new \Symfony\Component\DependencyInjection\ParameterBag\ParameterBag([
+            'backup' => [
+                'compression' => [
+                    'enabled' => true,
+                    'format' => 'zip',
+                    'level' => 6,
+                ],
+            ],
+        ]);
+
+        $listener = new CompressListener(bag: $bag);
+        $this->assertTrue($listener->isEnabled());
+        $this->assertSame('zip', $listener->getFormat());
+        $this->assertSame(6, $listener->getLevel());
+    }
+
+    public function testCompressWithZipFormat(): void
     {
         $source = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'test_zip_' . uniqid() . '.sql';
         file_put_contents($source, 'SELECT 1;');
 
         $event = $this->createEvent($source);
-        $logger = $this->createMock(LoggerInterface::class);
-        $logger->expects($this->once())->method('info');
-
-        $listener = new CompressListener($logger);
+        $listener = new CompressListener(compressionConfig: ['format' => 'zip']);
         $listener->compress($event);
 
         $compressedFile = $event->getFileName();
+        $this->assertStringEndsWith('.zip', $compressedFile);
         $this->assertFileExists($compressedFile);
         $this->assertFileDoesNotExist($source);
 
@@ -183,7 +213,7 @@ class CompressListenerTest extends TestCase
         $source = $dir . DIRECTORY_SEPARATOR . 'source.sql';
         file_put_contents($source, 'SELECT 1;');
 
-        $dest = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dest_out_' . uniqid() . '.zip';
+        $dest = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dest_out_' . uniqid() . '.gz';
 
         // Make dir read-only so unlink($source) will fail
         chmod($dir, 0o555);
@@ -193,16 +223,16 @@ class CompressListenerTest extends TestCase
         $logger->expects($this->once())->method('info');
         $logger->expects($this->once())->method('warning')->with('Failed to remove source dump file: {file}');
 
-        // Subclass to place zip in writable /tmp so only unlink fails
+        // Subclass to place gz in writable /tmp so only unlink fails
         $listener = new class($logger, $dest) extends CompressListener {
             public function __construct(?LoggerInterface $logger, private readonly string $customDest)
             {
-                parent::__construct($logger);
+                parent::__construct($logger, null, ['format' => 'gzip']);
             }
 
-            protected function compressZip(string $sourcePath, ?string $destinationPath = null): string
+            protected function compressGzip(string $sourcePath, ?string $destinationPath = null, int $level = 9): string
             {
-                return parent::compressZip($sourcePath, $this->customDest);
+                return parent::compressGzip($sourcePath, $this->customDest, $level);
             }
         };
 

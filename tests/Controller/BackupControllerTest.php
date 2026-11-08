@@ -164,4 +164,78 @@ class BackupControllerTest extends TestCase
 
         @unlink($response->getFile()->getPathname());
     }
+
+    public function testSecurityRoleWithoutSecurityBundleThrowsLogicException(): void
+    {
+        $backupManager = $this->createMock(BackupManagerInterface::class);
+        $backupManager->method('getBackupPath')->willReturn($this->backupBaseDir);
+
+        $container = new \Symfony\Component\DependencyInjection\ContainerBuilder();
+        $container->set('parameter_bag', new \Symfony\Component\DependencyInjection\ParameterBag\ParameterBag([
+            'backup' => ['security_role' => 'ROLE_ADMIN'],
+        ]));
+
+        $controller = new BackupController();
+        $controller->setContainer($container);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('The "security_role" option requires Symfony SecurityBundle');
+        $controller->viewBackup(new Request(), $backupManager);
+    }
+
+    public function testSecurityRoleWithSecurityBundlePassesWhenGranted(): void
+    {
+        $backupManager = $this->createMock(BackupManagerInterface::class);
+        $backupManager->method('getBackupPath')->willReturn($this->backupBaseDir);
+
+        $authChecker = new class {
+            public function isGranted(string $role): bool
+            {
+                return $role === 'ROLE_ADMIN';
+            }
+        };
+
+        $container = new \Symfony\Component\DependencyInjection\ContainerBuilder();
+        $container->set('parameter_bag', new \Symfony\Component\DependencyInjection\ParameterBag\ParameterBag([
+            'backup' => ['security_role' => 'ROLE_ADMIN'],
+        ]));
+        $container->set('security.authorization_checker', $authChecker);
+
+        $controller = $this->getMockBuilder(BackupController::class)
+            ->onlyMethods(['render'])
+            ->getMock();
+        $controller->setContainer($container);
+        $controller->expects($this->once())
+            ->method('render')
+            ->willReturn(new Response());
+
+        $response = $controller->viewBackup(new Request(), $backupManager);
+        $this->assertInstanceOf(Response::class, $response);
+    }
+
+    public function testSecurityRoleDeniedThrowsAccessDeniedHttpException(): void
+    {
+        $backupManager = $this->createMock(BackupManagerInterface::class);
+        $backupManager->method('getBackupPath')->willReturn($this->backupBaseDir);
+
+        $authChecker = new class {
+            public function isGranted(string $role): bool
+            {
+                return false;
+            }
+        };
+
+        $container = new \Symfony\Component\DependencyInjection\ContainerBuilder();
+        $container->set('parameter_bag', new \Symfony\Component\DependencyInjection\ParameterBag\ParameterBag([
+            'backup' => ['security_role' => 'ROLE_ADMIN'],
+        ]));
+        $container->set('security.authorization_checker', $authChecker);
+
+        $controller = new BackupController();
+        $controller->setContainer($container);
+
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException::class);
+        $this->expectExceptionMessage('Access denied for role "ROLE_ADMIN"');
+        $controller->viewBackup(new Request(), $backupManager);
+    }
 }

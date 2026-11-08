@@ -6,6 +6,7 @@ use Kematjaya\BackupBundle\Event\AfterDumpEvent;
 use Kematjaya\BackupBundle\Event\BackupEvents;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 class CompressListener implements EventSubscriberInterface
@@ -18,23 +19,60 @@ class CompressListener implements EventSubscriberInterface
     }
 
     private readonly LoggerInterface $logger;
+    private readonly bool $enabled;
+    private readonly string $format;
+    private readonly int $level;
 
-    public function __construct(?LoggerInterface $logger = null)
-    {
+    public function __construct(
+        ?LoggerInterface $logger = null,
+        ?ParameterBagInterface $bag = null,
+        ?array $compressionConfig = null
+    ) {
         $this->logger = $logger ?? new NullLogger();
+
+        $config = $compressionConfig;
+        if ($config === null && $bag !== null && $bag->has('backup')) {
+            $backupConfig = $bag->get('backup');
+            if (is_array($backupConfig) && isset($backupConfig['compression']) && is_array($backupConfig['compression'])) {
+                $config = $backupConfig['compression'];
+            }
+        }
+
+        $this->enabled = (bool) ($config['enabled'] ?? true);
+        $this->format = (string) ($config['format'] ?? 'gzip');
+        $this->level = (int) ($config['level'] ?? 9);
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->enabled;
+    }
+
+    public function getFormat(): string
+    {
+        return $this->format;
+    }
+
+    public function getLevel(): int
+    {
+        return $this->level;
     }
 
     public function compress(AfterDumpEvent $evt): void
     {
+        if (!$this->enabled) {
+            return;
+        }
+
         $sourcePath = $evt->getFileName();
         if (!file_exists($sourcePath)) {
             return;
         }
 
-        if (class_exists(\ZipArchive::class)) {
+        if ($this->format === 'zip' && class_exists(\ZipArchive::class)) {
             $destinationPath = $this->compressZip($sourcePath);
         } else {
-            $destinationPath = $this->compressGzip($sourcePath);
+            $destinationPath = $this->compressGzip($sourcePath, null, $this->level);
         }
 
         $evt->setFileName($destinationPath);

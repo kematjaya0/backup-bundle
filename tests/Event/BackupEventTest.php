@@ -1,10 +1,10 @@
 <?php
 
 namespace Kematjaya\BackupBundle\Tests\Event;
-
 use Kematjaya\BackupBundle\Event\AfterDumpEvent;
 use Kematjaya\BackupBundle\Event\BackupEvents;
 use Kematjaya\BackupBundle\Event\BeforeDumpEvent;
+use Kematjaya\BackupBundle\Event\DumpFailedEvent;
 use PHPUnit\Framework\TestCase;
 use Spatie\DbDumper\DbDumper;
 
@@ -27,5 +27,12 @@ class BackupEventTest extends TestCase
 
         $this->assertSame('before_dump', BackupEvents::BEFORE_DUMP);
         $this->assertSame('after_dump', BackupEvents::AFTER_DUMP);
+        $this->assertSame('dump_failed', BackupEvents::DUMP_FAILED);
+
+        $exception = new \RuntimeException('Dump error');
+        $failed = new DumpFailedEvent($dumper, '/tmp/failed.sql', $exception);
+        $this->assertSame($dumper, $failed->getDumper());
+        $this->assertSame('/tmp/failed.sql', $failed->getFileName());
+        $this->assertSame($exception, $failed->getException());
     }
 }

@@ -43,4 +43,28 @@ class DumpCommandTest extends TestCase
         $output = $commandTester->getDisplay();
         $this->assertMatchesRegularExpression('/Test\s+exception/', $output);
     }
+
+    public function testExecuteWithOptionsPassesToManager(): void
+    {
+        $backupManager = $this->createMock(BackupManagerInterface::class);
+        $backupManager->expects($this->once())
+            ->method('run')
+            ->with($this->callback(function (array $options): bool {
+                return isset($options['timeout']) && $options['timeout'] === 120
+                    && isset($options['exclude_tables']) && $options['exclude_tables'] === ['logs']
+                    && isset($options['include_tables']) && $options['include_tables'] === ['users'];
+            }))
+            ->willReturn('/path/to/custom_backup.sql');
+
+        $command = new DumpCommand($backupManager);
+        $commandTester = new CommandTester($command);
+        $commandTester->execute([
+            '--timeout' => '120',
+            '--exclude-table' => ['logs'],
+            '--include-table' => ['users'],
+        ]);
+
+        $commandTester->assertCommandIsSuccessful();
+        $this->assertStringContainsString('/path/to/custom_backup.sql', $commandTester->getDisplay());
+    }
 }

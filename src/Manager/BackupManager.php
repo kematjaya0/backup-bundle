@@ -7,6 +7,7 @@ use Kematjaya\BackupBundle\Connection\ConnectionInterface;
 use Kematjaya\BackupBundle\Event\AfterDumpEvent;
 use Kematjaya\BackupBundle\Event\BackupEvents;
 use Kematjaya\BackupBundle\Event\BeforeDumpEvent;
+use Kematjaya\BackupBundle\Event\DumpFailedEvent;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
@@ -40,22 +41,44 @@ class BackupManager implements BackupManagerInterface
     }
 
 
-    public function run(): string
+    public function run(?array $runtimeOptions = null): string
     {
         $start = microtime(true);
+        $configs = $this->configs;
+        if (!empty($runtimeOptions)) {
+            $configs = array_merge($configs, array_filter($runtimeOptions, fn($v): bool => $v !== null && $v !== []));
+        }
+
         $fileName = sprintf(
             $this->prepareDir() . DIRECTORY_SEPARATOR . '%s.sql',
-            date('Ymd_His')
+            date('Ymd_His') . '_' . substr(bin2hex(random_bytes(3)), 0, 4)
         );
 
-        $dumper = $this->factoryBuilder->getFactory($this->configs["name"])->create();
-        $dumper->setHost($this->connection->getHost())
-                ->setDbName($this->connection->getDbName())
-                ->setPort($this->connection->getPort())
-                ->setUserName($this->connection->getUsername())
-                ->setPassword($this->connection->getPassword() ?? '');
+        $dumper = $this->factoryBuilder->getFactory($configs["name"])->create();
+        if (strtolower($configs['name']) === 'sqlite') {
+            $dumper->setDbName($this->connection->getDbName());
+        } else {
+            $dumper->setHost($this->connection->getHost())
+                    ->setDbName($this->connection->getDbName())
+                    ->setPort($this->connection->getPort())
+                    ->setUserName($this->connection->getUsername())
+                    ->setPassword($this->connection->getPassword() ?? '');
+        }
 
-        $this->logger->info('Starting database dump', ['database' => $this->configs['name'], 'file' => $fileName]);
+        if (!empty($configs['dump_binary_path']) && method_exists($dumper, 'setDumpBinaryPath')) {
+            $dumper->setDumpBinaryPath((string) $configs['dump_binary_path']);
+        }
+        if (isset($configs['timeout']) && method_exists($dumper, 'setTimeout')) {
+            $dumper->setTimeout((int) $configs['timeout']);
+        }
+        if (!empty($configs['include_tables']) && method_exists($dumper, 'includeTables')) {
+            $dumper->includeTables((array) $configs['include_tables']);
+        }
+        if (!empty($configs['exclude_tables']) && method_exists($dumper, 'excludeTables')) {
+            $dumper->excludeTables((array) $configs['exclude_tables']);
+        }
+
+        $this->logger->info('Starting database dump', ['database' => $configs['name'], 'file' => $fileName]);
 
         $this->eventDispatcher->dispatch(
             new BeforeDumpEvent($dumper, $fileName),
@@ -66,6 +89,10 @@ class BackupManager implements BackupManagerInterface
             $dumper->dumpToFile($fileName);
         } catch (\Throwable $e) {
             $this->logger->error('Database dump failed: {message}', ['message' => $e->getMessage(), 'exception' => $e]);
+            $this->eventDispatcher->dispatch(
+                new DumpFailedEvent($dumper, $fileName, $e),
+                BackupEvents::DUMP_FAILED
+            );
             throw $e;
         }
 
@@ -123,6 +150,9 @@ class BackupManager implements BackupManagerInterface
             $dirs = [];
             foreach ($entries as $entry) {
                 if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $entry)) {
                     continue;
                 }
                 $full = $backupPath . DIRECTORY_SEPARATOR . $entry;

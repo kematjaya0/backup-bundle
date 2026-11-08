@@ -13,6 +13,24 @@ class BackupController extends AbstractController
 {
     public function viewBackup(Request $request, BackupManagerInterface $backupManager): Response
     {
+        if (isset($this->container) && $this->container->has('parameter_bag')) {
+            $bag = $this->container->get('parameter_bag');
+            if ($bag instanceof \Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface && $bag->has('backup')) {
+                $backupConfig = $bag->get('backup');
+                if (is_array($backupConfig) && !empty($backupConfig['security_role'])) {
+                    $role = (string) $backupConfig['security_role'];
+                    if ($this->container->has('security.authorization_checker')) {
+                        $checker = $this->container->get('security.authorization_checker');
+                        if (is_object($checker) && method_exists($checker, 'isGranted') && !$checker->isGranted($role)) {
+                            throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(sprintf('Access denied for role "%s"', $role));
+                        }
+                    } else {
+                        throw new \LogicException('The "security_role" option requires Symfony SecurityBundle to be registered in your application.');
+                    }
+                }
+            }
+        }
+
         $directories = [];
         $path = $request->query->get('q', $request->request->get('q'));
         $basePath = $backupManager->getBackupPath();

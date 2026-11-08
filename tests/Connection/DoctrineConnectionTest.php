@@ -50,4 +50,36 @@ class DoctrineConnectionTest extends TestCase
         $this->assertSame(0, $connection->getPort());
         $this->assertSame('default', $connection->getUsername());
     }
+
+    public function testSqlitePathExtraction(): void
+    {
+        $dbalConnection = $this->createMock(Connection::class);
+        $dbalConnection->method('getParams')->willReturn(['path' => '/var/data/database.sqlite']);
+
+        $registry = $this->createMock(ManagerRegistry::class);
+        $registry->method('getConnection')->willReturn($dbalConnection);
+
+        $connection = new DoctrineConnection($registry);
+        $this->assertSame('/var/data/database.sqlite', $connection->getDbName());
+        $this->assertArrayHasKey('path', $connection->getParams());
+    }
+
+    public function testCustomConnectionNameFromParameterBag(): void
+    {
+        $dbalConnection = $this->createMock(Connection::class);
+        $dbalConnection->method('getParams')->willReturn(['dbname' => 'tenant_db']);
+
+        $registry = $this->createMock(ManagerRegistry::class);
+        $registry->expects($this->once())
+            ->method('getConnection')
+            ->with('tenant_connection')
+            ->willReturn($dbalConnection);
+
+        $bag = new \Symfony\Component\DependencyInjection\ParameterBag\ParameterBag([
+            'backup' => ['connection_name' => 'tenant_connection'],
+        ]);
+
+        $connection = new DoctrineConnection($registry, $bag);
+        $this->assertSame('tenant_db', $connection->getDbName());
+    }
 }

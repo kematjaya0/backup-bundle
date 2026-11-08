@@ -19,6 +19,12 @@ services:
     Kematjaya\BackupBundle\Factory\MySQL:
         class: Kematjaya\BackupBundle\Factory\MySQL
 
+    Kematjaya\BackupBundle\Factory\MariaDB:
+        class: Kematjaya\BackupBundle\Factory\MariaDB
+
+    Kematjaya\BackupBundle\Factory\Sqlite:
+        class: Kematjaya\BackupBundle\Factory\Sqlite
+
     Kematjaya\BackupBundle\EventListener\CompressListener: ~
     Kematjaya\BackupBundle\Controller\BackupController: ~
         

@@ -12,7 +12,7 @@
                 {% for directory in directories %}
                     <tr>
                         <td>
-                            <span class="fa fa-folder"></span> {{ link_to("backup_view", {q: directory.path}, {label: directory.name}) }}</td>
+                            <a href="{{ path('backup_view', {q: directory.path}) }}"><span class="fa fa-folder"></span> {{ directory.name }}</a>
                     </tr>
                 {% endfor %}
                 </tbody>

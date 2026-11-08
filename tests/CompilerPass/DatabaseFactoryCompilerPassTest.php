@@ -29,4 +29,13 @@ class DatabaseFactoryCompilerPassTest extends TestCase
         $this->assertSame('addFactory', $calls[0][0]);
         $this->assertSame('app.my_factory', (string) $calls[0][1][0]);
     }
+
+    public function testProcessReturnsEarlyWhenFactoryBuilderNotRegistered(): void
+    {
+        $container = new ContainerBuilder();
+        $pass = new DatabaseFactoryCompilerPass();
+        $pass->process($container);
+
+        $this->assertFalse($container->hasDefinition(FactoryBuilderInterface::class));
+    }
 }
