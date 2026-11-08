@@ -2,106 +2,158 @@
 
 namespace Kematjaya\BackupBundle\Manager;
 
+use Kematjaya\BackupBundle\Builder\FactoryBuilderInterface;
+use Kematjaya\BackupBundle\Connection\ConnectionInterface;
+use Kematjaya\BackupBundle\Event\AfterDumpEvent;
 use Kematjaya\BackupBundle\Event\BackupEvents;
 use Kematjaya\BackupBundle\Event\BeforeDumpEvent;
-use Kematjaya\BackupBundle\Event\AfterDumpEvent;
-use Symfony\Component\EventDispatcher\EventDispatcherInterface;
-use Kematjaya\BackupBundle\Connection\ConnectionInterface;
-use Kematjaya\BackupBundle\Builder\FactoryBuilderInterface;
-use Symfony\Component\Filesystem\Filesystem;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\Filesystem\Filesystem;
 
 class BackupManager implements BackupManagerInterface
 {
+    private readonly array $configs;
 
-    private array $configs;
+    private readonly LoggerInterface $logger;
 
-    public function __construct(private ConnectionInterface $connection, private EventDispatcherInterface $eventDispatcher, private FactoryBuilderInterface $factoryBuilder, ParameterBagInterface $bag)
-    {
-        $this->configs = $bag->get("backup");
+    public function __construct(
+        private readonly ConnectionInterface $connection,
+        private readonly EventDispatcherInterface $eventDispatcher,
+        private readonly FactoryBuilderInterface $factoryBuilder,
+        ParameterBagInterface $bag,
+        ?LoggerInterface $logger = null,
+    ) {
+        $configs = $bag->has('backup') ? $bag->get('backup') : null;
+        if (!is_array($configs)) {
+            throw new \InvalidArgumentException('Missing "backup" configuration. Add a "backup" section to your Symfony config.');
+        }
+        foreach (["name", "location"] as $requiredKey) {
+            if (!isset($configs[$requiredKey]) || !is_string($configs[$requiredKey]) || $configs[$requiredKey] === '') {
+                throw new \InvalidArgumentException(sprintf('Invalid or missing "backup.%s" configuration value.', $requiredKey));
+            }
+        }
+        $this->configs = $configs;
+        $this->logger = $logger ?? new NullLogger();
     }
+
 
     public function run(): string
     {
+        $start = microtime(true);
         $fileName = sprintf(
-            $this->prepareDir() . DIRECTORY_SEPARATOR . '%s.sql', date('Ymd His')
+            $this->prepareDir() . DIRECTORY_SEPARATOR . '%s.sql',
+            date('Ymd_His')
         );
 
         $dumper = $this->factoryBuilder->getFactory($this->configs["name"])->create();
         $dumper->setHost($this->connection->getHost())
-            ->setDbName($this->connection->getDbName())
-            ->setPort($this->connection->getPort())
-            ->setUserName($this->connection->getUsername())
-            ->setPassword($this->connection->getPassword());
+                ->setDbName($this->connection->getDbName())
+                ->setPort($this->connection->getPort())
+                ->setUserName($this->connection->getUsername())
+                ->setPassword($this->connection->getPassword() ?? '');
+
+        $this->logger->info('Starting database dump', ['database' => $this->configs['name'], 'file' => $fileName]);
 
         $this->eventDispatcher->dispatch(
             new BeforeDumpEvent($dumper, $fileName),
             BackupEvents::BEFORE_DUMP
         );
 
-        $dumper->dumpToFile($fileName);
-        $compressed = $this->compressGzip($fileName);
-        if ($compressed) {
-            unlink($fileName);
+        try {
+            $dumper->dumpToFile($fileName);
+        } catch (\Throwable $e) {
+            $this->logger->error('Database dump failed: {message}', ['message' => $e->getMessage(), 'exception' => $e]);
+            throw $e;
         }
 
+        $evt = new AfterDumpEvent($dumper, $fileName);
+        $this->logger->info('Database dump completed', [
+            'file' => $evt->getFileName(),
+            'duration_ms' => (int) round((microtime(true) - $start) * 1000),
+            'size_bytes' => is_file($evt->getFileName()) ? (int) filesize($evt->getFileName()) : null,
+        ]);
+
         $this->eventDispatcher->dispatch(
-            new AfterDumpEvent($dumper, $compressed),
+            $evt,
             BackupEvents::AFTER_DUMP
         );
 
-        return $compressed;
+        $this->pruneOldBackups();
+
+        return $evt->getFileName();
     }
 
-    public function getBackupPath():string
+    public function getBackupPath(): string
     {
         return $this->configs["location"];
-    }
-    protected function compressGzip(string $sourcePath, ?string $destinationPath = null, int $level = 9): string
-    {
-        if (!file_exists($sourcePath)) {
-            throw new InvalidArgumentException("File not found: $sourcePath");
-        }
-
-        if ($destinationPath === null) {
-            $destinationPath = $sourcePath . '.gz';
-        }
-
-        $inFile  = fopen($sourcePath, 'rb');
-        if (!$inFile) {
-            throw new RuntimeException("failed open source file.");
-        }
-
-        $outFile = gzopen($destinationPath, 'wb' . $level);
-        if (!$outFile) {
-            fclose($inFile);
-            throw new RuntimeException("create gzip failed.");
-        }
-
-        while (!feof($inFile)) {
-            gzwrite($outFile, fread($inFile, 1024 * 512)); // 512KB chunk
-        }
-
-        fclose($inFile);
-        gzclose($outFile);
-
-        return $destinationPath;
     }
 
     protected function prepareDir(): string
     {
-        try{
-            $fileSystem = new Filesystem();
-            $dumpPath = $this->getBackupPath() . DIRECTORY_SEPARATOR . date('Y-m-d');
-            if(!$fileSystem->exists($dumpPath)) {
-                $fileSystem->mkdir($dumpPath);
-            }
-
-            return $dumpPath;
-
-        } catch (\Exception $ex) {
-            throw $ex;
+        $fileSystem = new Filesystem();
+        $dumpPath = $this->getBackupPath() . DIRECTORY_SEPARATOR . date('Y-m-d');
+        if (!$fileSystem->exists($dumpPath)) {
+            $fileSystem->mkdir($dumpPath);
         }
+
+        return $dumpPath;
     }
 
+    private function pruneOldBackups(): void
+    {
+        $keep = $this->configs['keep'] ?? null;
+        $maxAgeDays = $this->configs['max_age_days'] ?? null;
+        if (null === $keep && null === $maxAgeDays) {
+            return;
+        }
+
+        try {
+            $backupPath = $this->getBackupPath();
+            $fileSystem = new Filesystem();
+            if (!is_dir($backupPath) || !$fileSystem->exists($backupPath)) {
+                return;
+            }
+            $entries = scandir($backupPath, SCANDIR_SORT_NONE);
+            if (false === $entries) {
+                return;
+            }
+            $dirs = [];
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                $full = $backupPath . DIRECTORY_SEPARATOR . $entry;
+                if (!is_dir($full)) {
+                    continue;
+                }
+                $dirs[] = $entry;
+            }
+            rsort($dirs, SORT_STRING);
+            // keep most recent $keep directories
+            if (null !== $keep) {
+                $keep = (int) $keep;
+                foreach (array_slice($dirs, $keep) as $oldDir) {
+                    $fileSystem->remove($backupPath . DIRECTORY_SEPARATOR . $oldDir);
+                    $this->logger->info('Pruned old backup {dir}', ['dir' => $oldDir]);
+                }
+                // after keep pruning, recalc dirs for age filter
+                $dirs = array_slice($dirs, 0, $keep);
+            }
+            if (null !== $maxAgeDays) {
+                $threshold = time() - ((int) $maxAgeDays) * 86400;
+                foreach ($dirs as $dir) {
+                    $full = $backupPath . DIRECTORY_SEPARATOR . $dir;
+                    if (filemtime($full) < $threshold) {
+                        $fileSystem->remove($full);
+                        $this->logger->info('Pruned old backup {dir}', ['dir' => $dir]);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('Backup pruning failed: {message}', ['message' => $e->getMessage()]);
+        }
+    }
 }
