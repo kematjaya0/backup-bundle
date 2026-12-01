@@ -8,6 +8,6 @@ namespace Kematjaya\BackupBundle\Manager;
  */
 interface BackupManagerInterface 
 {
-    public function run(): string;
+    public function run(?array $runtimeOptions = null): string;
     public function getBackupPath():string;
 }

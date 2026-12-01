@@ -12,9 +12,6 @@ services:
         
     Kematjaya\BackupBundle\Connection\ConnectionInterface:
         class: Kematjaya\BackupBundle\Connection\DoctrineConnection
-        
-    Kematjaya\BackupBundle\Factory\FactoryBuilderInterface:
-        class: Kematjaya\BackupBundle\Factory\FactoryBuilder
        
     Kematjaya\BackupBundle\Factory\PostgresSQL:
         class: Kematjaya\BackupBundle\Factory\PostgresSQL
@@ -22,10 +19,14 @@ services:
     Kematjaya\BackupBundle\Factory\MySQL:
         class: Kematjaya\BackupBundle\Factory\MySQL
 
+    Kematjaya\BackupBundle\Factory\MariaDB:
+        class: Kematjaya\BackupBundle\Factory\MariaDB
+
+    Kematjaya\BackupBundle\Factory\Sqlite:
+        class: Kematjaya\BackupBundle\Factory\Sqlite
+
     Kematjaya\BackupBundle\EventListener\CompressListener: ~
     Kematjaya\BackupBundle\Controller\BackupController: ~
         
     Kematjaya\BackupBundle\Command\DumpCommand:
         class: Kematjaya\BackupBundle\Command\DumpCommand
-        tags:
-            -  { name: console.command }

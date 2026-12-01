@@ -11,8 +11,12 @@ use Symfony\Component\DependencyInjection\Reference;
 class DatabaseFactoryCompilerPass implements CompilerPassInterface
 {
     //put your code here
-    public function process(ContainerBuilder $container):void 
+    public function process(ContainerBuilder $container): void
     {
+        if (!$container->hasDefinition(FactoryBuilderInterface::class)) {
+            return;
+        }
+
         $definition = $container->findDefinition(FactoryBuilderInterface::class);
         $taggedServices = $container->findTaggedServiceIds(FactoryInterface::TAG_NAME);
         foreach ($taggedServices as $id => $tags) {
